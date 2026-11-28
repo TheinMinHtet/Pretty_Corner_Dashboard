@@ -10,7 +10,10 @@ import {
   OrderTimelineEvent,
 } from "@/types/admin";
 import { generateId } from "@/lib/utils";
-import { evaluatePromotionStockout } from "@/modules/catalog/catalog-sync";
+import {
+  doesPromotionScopeProduct,
+  evaluatePromotionStockout,
+} from "@/modules/catalog/catalog-sync";
 
 export interface OrderTransitionResult {
   updatedOrder: Order;
@@ -212,16 +215,25 @@ export function executeOrderUpdate(
     if (input.orderStatus === "Cancelled" && prevStatus !== "Cancelled" && workingPromotions) {
       const targetPromoId = workingOrder.appliedPromotionId;
       const targetCode = workingOrder.promoCode?.trim().toUpperCase();
+      const restoredProductIds = new Set(newAdjustments.map((adj) => adj.productId));
+      const restoredProducts = workingProducts.filter((p) =>
+        restoredProductIds.has(p.id)
+      );
 
       workingPromotions = workingPromotions.map((promo) => {
         const matchesId = Boolean(targetPromoId && promo.id === targetPromoId);
         const matchesCode = Boolean(
           targetCode && promo.code && promo.code.trim().toUpperCase() === targetCode
         );
+        const affectsPromoScope = restoredProducts.some((p) =>
+          doesPromotionScopeProduct(promo, p)
+        );
 
         if (matchesId || matchesCode) {
           const nextCount = Math.max(0, (promo.usageCount ?? 0) - 1);
-          const isOut = evaluatePromotionStockout(promo, workingProducts);
+          const isOut = affectsPromoScope
+            ? evaluatePromotionStockout(promo, workingProducts)
+            : promo.isOutOfStock;
           return {
             ...promo,
             usageCount: nextCount,
@@ -230,14 +242,16 @@ export function executeOrderUpdate(
           };
         }
 
-        // Re-evaluate stockout state for other promotions since stock was restored
-        const isOut = evaluatePromotionStockout(promo, workingProducts);
-        if (promo.isOutOfStock !== isOut) {
-          return {
-            ...promo,
-            isOutOfStock: isOut,
-            updatedAt: now,
-          };
+        // Re-evaluate stockout state only when restored products fall in this promotion's scope
+        if (affectsPromoScope) {
+          const isOut = evaluatePromotionStockout(promo, workingProducts);
+          if (promo.isOutOfStock !== isOut) {
+            return {
+              ...promo,
+              isOutOfStock: isOut,
+              updatedAt: now,
+            };
+          }
         }
 
         return promo;

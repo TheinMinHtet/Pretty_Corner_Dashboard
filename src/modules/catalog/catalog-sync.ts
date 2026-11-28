@@ -148,6 +148,36 @@ export function applyStockAdjustment(
 }
 
 /**
+ * Returns true if the given product belongs to the promotion's stock-tracked scope.
+ * ENTIRE_STORE promotions do not track individual product stockouts so manual overrides remain intact.
+ */
+export function doesPromotionScopeProduct(promo: Promotion, product: Product): boolean {
+  if (promo.targetType === "SINGLE_PRODUCT") {
+    const target = promo.targetSlug || promo.featuredProductIds?.[0];
+    if (!target) return false;
+    return product.id === target || product.slug === target;
+  }
+
+  if (promo.targetType === "CATEGORY") {
+    const catTarget = promo.targetSlug;
+    if (!catTarget) return false;
+    return (
+      product.categoryId === catTarget ||
+      (Boolean(product.subcategory) && product.subcategory === catTarget)
+    );
+  }
+
+  if (promo.featuredProductIds && promo.featuredProductIds.length > 0) {
+    return (
+      promo.featuredProductIds.includes(product.id) ||
+      Boolean(product.slug && promo.featuredProductIds.includes(product.slug))
+    );
+  }
+
+  return false;
+}
+
+/**
  * Evaluates whether a promotion should be flagged as out-of-stock based on current catalog products stock.
  */
 export function evaluatePromotionStockout(promo: Promotion, products: Product[]): boolean {
@@ -162,7 +192,11 @@ export function evaluatePromotionStockout(promo: Promotion, products: Product[])
   if (promo.targetType === "CATEGORY") {
     const catTarget = promo.targetSlug;
     if (!catTarget) return false;
-    const linked = products.filter((p) => p.categoryId === catTarget);
+    const linked = products.filter(
+      (p) =>
+        p.categoryId === catTarget ||
+        (Boolean(p.subcategory) && p.subcategory === catTarget)
+    );
     if (linked.length === 0) return false;
     return linked.every((p) => (p.stock || 0) <= 0);
   }
@@ -199,6 +233,7 @@ export function executeStockAdjustment(
     actorName: string;
     reason?: string;
     promotions?: Promotion[];
+    allProducts?: Product[];
     lowStockAlertEnabled?: boolean;
   }
 ): DeepStockAdjustmentResult {
@@ -211,10 +246,19 @@ export function executeStockAdjustment(
   );
 
   const now = new Date().toISOString();
+  const catalogSnapshot = options.allProducts
+    ? options.allProducts.some((p) => p.id === updatedProduct.id)
+      ? options.allProducts.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
+      : [updatedProduct, ...options.allProducts]
+    : [updatedProduct];
+
   let updatedPromotions: Promotion[] | undefined;
   if (options.promotions && options.promotions.length > 0) {
     updatedPromotions = options.promotions.map((promo) => {
-      const isOut = evaluatePromotionStockout(promo, [updatedProduct]);
+      if (!doesPromotionScopeProduct(promo, updatedProduct)) {
+        return promo;
+      }
+      const isOut = evaluatePromotionStockout(promo, catalogSnapshot);
       if (promo.isOutOfStock !== isOut) {
         return {
           ...promo,

@@ -1,6 +1,14 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluatePromotionStockout } from '../catalog-sync';
+import {
+  evaluatePromotionStockout,
+  executeStockAdjustment,
+} from '../catalog-sync';
+import { evaluateOrderPromotion } from '../../orders/order-lifecycle';
+import {
+  CreatePromotionSchema,
+  UpdatePromotionSchema,
+} from '../../../lib/dev-store/schemas';
 import { Product, Promotion } from '@/types/admin';
 
 describe('evaluatePromotionStockout', () => {
@@ -104,5 +112,153 @@ describe('evaluatePromotionStockout', () => {
     };
 
     assert.equal(evaluatePromotionStockout(storewidePromo, mockProducts), false);
+  });
+
+  test('executeStockAdjustment preserves manual isOutOfStock on ENTIRE_STORE and unrelated promotions', () => {
+    const manualDepletedStorewide: Promotion = {
+      id: 'p-store',
+      title: 'Storewide Depleted',
+      subtitle: '',
+      code: 'MANUALSTOP',
+      discountPercentage: 15,
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      active: true,
+      targetType: 'ENTIRE_STORE',
+      redemptionMethod: 'CODE',
+      usageCount: 0,
+      bannerColor: '#FCEEF2',
+      featuredProductIds: [],
+      isOutOfStock: true,
+    };
+
+    const unrelatedSingleProductDepleted: Promotion = {
+      id: 'p-other',
+      title: 'Glow Serum Depleted',
+      subtitle: '',
+      code: 'SERUMSTOP',
+      discountPercentage: 20,
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      active: true,
+      targetType: 'SINGLE_PRODUCT',
+      targetSlug: 'serum-glow',
+      redemptionMethod: 'CODE',
+      usageCount: 0,
+      bannerColor: '#FCEEF2',
+      featuredProductIds: [],
+      isOutOfStock: true,
+    };
+
+    const result = executeStockAdjustment(mockProducts[0], 'increase', 5, {
+      actorName: 'Admin',
+      promotions: [manualDepletedStorewide, unrelatedSingleProductDepleted],
+      allProducts: mockProducts,
+    });
+
+    const storewideAfter = result.updatedPromotions?.find((p) => p.id === 'p-store');
+    const unrelatedAfter = result.updatedPromotions?.find((p) => p.id === 'p-other');
+    assert.equal(storewideAfter?.isOutOfStock, true);
+    assert.equal(unrelatedAfter?.isOutOfStock, true);
+  });
+
+  test('executeStockAdjustment with allProducts keeps multi-product CATEGORY promo active if another item has stock', () => {
+    const catPromo: Promotion = {
+      id: 'p-cat',
+      title: 'Skincare Edit',
+      subtitle: '',
+      code: 'SKIN15',
+      discountPercentage: 15,
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      active: true,
+      targetType: 'CATEGORY',
+      targetSlug: 'skincare',
+      redemptionMethod: 'CODE',
+      usageCount: 0,
+      bannerColor: '#FCEEF2',
+      featuredProductIds: [],
+      isOutOfStock: false,
+    };
+
+    const productDroppingToZero: Product = {
+      ...mockProducts[1],
+      stock: 1,
+    };
+    const result = executeStockAdjustment(productDroppingToZero, 'decrease', 1, {
+      actorName: 'Admin',
+      promotions: [catPromo],
+      allProducts: [mockProducts[0], productDroppingToZero],
+    });
+
+    const catAfter = result.updatedPromotions?.find((p) => p.id === 'p-cat');
+    assert.equal(catAfter?.isOutOfStock, false);
+  });
+});
+
+describe('CreatePromotionSchema & Depleted / Out-of-Stock State', () => {
+  test('CreatePromotionSchema accepts null optional fields emitted by PromotionsPage', () => {
+    const payloadFromUi = {
+      title: 'Holiday Rose Glow Edit',
+      subtitle: '',
+      code: 'GLOW15',
+      slug: 'holiday-rose-glow-edit',
+      discountPercentage: 15,
+      startDate: '2026-11-18',
+      endDate: '2026-12-18',
+      active: true,
+      targetType: 'ENTIRE_STORE',
+      targetSlug: null,
+      redemptionMethod: 'CODE',
+      usageLimit: null,
+      minimumOrderAmount: 0,
+      isOutOfStock: true,
+      ctaText: null,
+      ctaLink: null,
+      bannerColor: '#FCEEF2',
+      bannerImage: null,
+      featuredProductIds: [],
+    };
+
+    const parsed = CreatePromotionSchema.safeParse(payloadFromUi);
+    assert.equal(parsed.success, true, parsed.success ? undefined : parsed.error.message);
+    if (parsed.success) {
+      assert.equal(parsed.data.isOutOfStock, true);
+      assert.equal(parsed.data.targetSlug, null);
+      assert.equal(parsed.data.ctaText, null);
+      assert.equal(parsed.data.ctaLink, null);
+    }
+
+    const patchParsed = UpdatePromotionSchema.safeParse({ isOutOfStock: false });
+    assert.equal(patchParsed.success, true);
+  });
+
+  test('evaluateOrderPromotion blocks checkout when isOutOfStock is true and allows when toggled false', () => {
+    const basePromo: Promotion = {
+      id: 'p-toggle',
+      title: 'Toggle Test Promo',
+      subtitle: '',
+      code: 'TOGGLE15',
+      discountPercentage: 15,
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      active: true,
+      targetType: 'ENTIRE_STORE',
+      redemptionMethod: 'CODE',
+      usageCount: 0,
+      bannerColor: '#FCEEF2',
+      featuredProductIds: [],
+      isOutOfStock: true,
+    };
+
+    const items = [{ productId: 'prod-in-stock', price: 20000, quantity: 1 }];
+    const blocked = evaluateOrderPromotion('TOGGLE15', [basePromo], items, 20000, []);
+    assert.equal(blocked.valid, false);
+    assert.equal(blocked.discountAmount, 0);
+
+    const restoredPromo: Promotion = { ...basePromo, isOutOfStock: false };
+    const allowed = evaluateOrderPromotion('TOGGLE15', [restoredPromo], items, 20000, []);
+    assert.equal(allowed.valid, true);
+    assert.equal(allowed.discountAmount, 3000);
   });
 });

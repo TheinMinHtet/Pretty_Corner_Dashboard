@@ -1098,6 +1098,7 @@ export class JsonFileStoreRepository implements StoreRepository {
           actorName: data.settings.adminProfile.name,
           reason: input.reason,
           promotions: data.promotions,
+          allProducts: data.products,
           lowStockAlertEnabled: data.settings.notifications.lowStockAlert,
         }
       );

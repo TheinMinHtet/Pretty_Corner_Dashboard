@@ -25,12 +25,21 @@ async function run() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       title: "Automated Test Promo",
-      subtitle: "Created by diagnostic test loop",
+      subtitle: "",
       code: testCode,
+      slug: `automated-test-${Date.now()}`,
       discountPercentage: 20,
       startDate: "2026-11-21",
       endDate: "2026-12-31",
       active: true,
+      targetType: "ENTIRE_STORE",
+      targetSlug: null,
+      redemptionMethod: "CODE",
+      usageLimit: null,
+      minimumOrderAmount: 0,
+      isOutOfStock: false,
+      ctaText: null,
+      ctaLink: null,
       bannerColor: "#FCEEF2",
       bannerImage: "/assets/hero-banner.jpg",
       featuredProductIds: [],
@@ -66,7 +75,7 @@ async function run() {
   const sbRow = sbRows[0];
   console.log(`[TEST] Found promotion in Supabase: id=${sbRow.id}, discount_percentage=${sbRow.discount_percentage}`);
 
-  // 3. Test UPDATE (PATCH /api/promotions/[id])
+  // 3. Test UPDATE (PATCH /api/promotions/[id]) including Depleted / Out of Stock toggle
   console.log(`[TEST] 3. Updating promotion via API (PATCH /api/promotions/${createdPromo.id})...`);
   const patchRes = await fetch(`${BASE_URL}/api/promotions/${createdPromo.id}`, {
     method: "PATCH",
@@ -74,6 +83,7 @@ async function run() {
     body: JSON.stringify({
       discountPercentage: 35,
       subtitle: "Updated via automated test",
+      isOutOfStock: true,
     }),
   });
 
@@ -91,7 +101,30 @@ async function run() {
     console.error(`\n❌ [RED REPRODUCED]: Supabase 'promotions' table discount_percentage was not updated to 35! Value is: ${updatedRows?.[0]?.discount_percentage}`);
     process.exit(1);
   }
-  console.log(`[TEST] Supabase row successfully updated: discount_percentage=35`);
+  if (updatedRows[0]?.is_out_of_stock !== true) {
+    console.error(`\n❌ [RED REPRODUCED]: Supabase 'promotions' table is_out_of_stock was not toggled to true! Value is: ${updatedRows[0]?.is_out_of_stock}`);
+    process.exit(1);
+  }
+  console.log(`[TEST] Supabase row successfully updated: discount_percentage=35, is_out_of_stock=true`);
+
+  // Toggle isOutOfStock back to false
+  const restorePatchRes = await fetch(`${BASE_URL}/api/promotions/${createdPromo.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ isOutOfStock: false }),
+  });
+  if (!restorePatchRes.ok) {
+    throw new Error(`API patch restore isOutOfStock failed: ${await restorePatchRes.text()}`);
+  }
+  const { data: restoredRows } = await supabase
+    .from("promotions")
+    .select("is_out_of_stock")
+    .eq("id", sbRow.id);
+  if (restoredRows?.[0]?.is_out_of_stock !== false) {
+    console.error(`\n❌ [RED REPRODUCED]: Supabase is_out_of_stock was not toggled back to false!`);
+    process.exit(1);
+  }
+  console.log(`[TEST] Depleted / Out of Stock State toggle (true -> false) verified in Supabase.`);
 
   // 4. Test READ (GET /api/promotions)
   console.log(`[TEST] 4. Verifying promotion listed via GET /api/promotions...`);

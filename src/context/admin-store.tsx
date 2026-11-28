@@ -199,9 +199,14 @@ interface AdminContextValue extends PersistedState {
   ) => void;
 
   // Promotions
-  addPromotion: (promo: Omit<Promotion, "id" | "usageCount">) => Promotion;
-  updatePromotion: (promoId: string, updates: Partial<Promotion>) => void;
-  deletePromotion: (promoId: string) => void;
+  addPromotion: (
+    promo: Omit<Promotion, "id" | "usageCount">
+  ) => Promise<Promotion | null>;
+  updatePromotion: (
+    promoId: string,
+    updates: Partial<Promotion>
+  ) => Promise<boolean>;
+  deletePromotion: (promoId: string) => Promise<boolean>;
 
   // Settings & Notifications
   updateSettings: (updates: Partial<StoreSettings>) => void;
@@ -363,7 +368,11 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   }, [refreshFromApi]);
 
   const persistMutation = useCallback(
-    async (url: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) => {
+    async <T = unknown,>(
+      url: string,
+      method: "POST" | "PATCH" | "DELETE",
+      body?: unknown
+    ): Promise<{ ok: boolean; error?: string; data?: T }> => {
       try {
         const currentSession = getStoredSession();
         const headers: Record<string, string> = {};
@@ -379,12 +388,38 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           headers,
           body: body !== undefined ? JSON.stringify(body) : undefined,
         });
-        if (!res.ok) {
-          console.error(`API ${method} ${url} failed:`, await res.text());
+
+        let payload: unknown = null;
+        const text = await res.text();
+        if (text) {
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            payload = { error: text };
+          }
         }
+
+        if (!res.ok) {
+          const message =
+            payload &&
+            typeof payload === "object" &&
+            "error" in payload &&
+            typeof (payload as { error?: unknown }).error === "string"
+              ? (payload as { error: string }).error
+              : `Request failed (${res.status})`;
+          console.error(`API ${method} ${url} failed:`, message);
+          await refreshFromApi(true);
+          return { ok: false, error: message };
+        }
+
         await refreshFromApi(true);
+        return { ok: true, data: payload as T };
       } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Network request failed";
         console.error(`API ${method} ${url} error:`, error);
+        await refreshFromApi(true);
+        return { ok: false, error: message };
       }
     },
     [refreshFromApi]
@@ -695,7 +730,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         orderStatus: targetOrderStatus,
         paymentStatus: targetPaymentStatus,
         note,
-      });
+      }).then(() => undefined);
     },
     [persistMutation]
   );
@@ -887,6 +922,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             actorName: prev.settings.adminProfile.name,
             reason,
             promotions: prev.promotions,
+            allProducts: prev.products,
             lowStockAlertEnabled: prev.settings.notifications.lowStockAlert,
           }
         );
@@ -921,49 +957,84 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addPromotion = useCallback(
-    (promo: Omit<Promotion, "id" | "usageCount">): Promotion => {
+    async (
+      promo: Omit<Promotion, "id" | "usageCount">
+    ): Promise<Promotion | null> => {
+      const tempId = generateId("promo");
       const created: Promotion = {
         ...promo,
-        id: generateId("promo"),
+        id: tempId,
         usageCount: 0,
       };
       setState((prev) => ({
         ...prev,
         promotions: [created, ...prev.promotions],
       }));
-      void persistMutation("/api/promotions", "POST", promo);
-      return created;
+      const result = await persistMutation<{ promotion?: Promotion }>(
+        "/api/promotions",
+        "POST",
+        promo
+      );
+      if (!result.ok) {
+        setState((prev) => ({
+          ...prev,
+          promotions: prev.promotions.filter((p) => p.id !== tempId),
+        }));
+        toast.error(result.error || "Failed to create promotion");
+        return null;
+      }
+      const saved = result.data?.promotion ?? created;
+      setState((prev) => ({
+        ...prev,
+        promotions: prev.promotions.some((p) => p.id === saved.id)
+          ? prev.promotions
+          : [saved, ...prev.promotions.filter((p) => p.id !== tempId)],
+      }));
+      return saved;
     },
     [persistMutation]
   );
 
   const updatePromotion = useCallback(
-    (promoId: string, updates: Partial<Promotion>) => {
+    async (
+      promoId: string,
+      updates: Partial<Promotion>
+    ): Promise<boolean> => {
       setState((prev) => ({
         ...prev,
         promotions: prev.promotions.map((p) =>
           p.id === promoId ? { ...p, ...updates } : p
         ),
       }));
-      void persistMutation(
+      const result = await persistMutation<{ promotion?: Promotion }>(
         `/api/promotions/${encodeURIComponent(promoId)}`,
         "PATCH",
         updates
       );
+      if (!result.ok) {
+        toast.error(result.error || "Failed to update promotion");
+        return false;
+      }
+      return true;
     },
     [persistMutation]
   );
 
   const deletePromotion = useCallback(
-    (promoId: string) => {
+    async (promoId: string): Promise<boolean> => {
       setState((prev) => ({
         ...prev,
         promotions: prev.promotions.filter((p) => p.id !== promoId),
       }));
-      void persistMutation(
+      const result = await persistMutation(
         `/api/promotions/${encodeURIComponent(promoId)}`,
         "DELETE"
       );
+      if (!result.ok) {
+        toast.error(result.error || "Failed to delete promotion");
+        return false;
+      }
+      return true;
     },
     [persistMutation]
   );
