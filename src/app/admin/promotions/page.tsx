@@ -113,6 +113,7 @@ export default function PromotionsPage() {
   const [, setFeaturedProductIds] = useState<string[]>([]);
   const [bannerImage, setBannerImage] = useState("");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   // Lightbox full-size preview
   const [lightboxData, setLightboxData] = useState<{
@@ -213,8 +214,10 @@ export default function PromotionsPage() {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+
     const pct = Number(discountPercentage);
     if (!title.trim() || !code.trim() || Number.isNaN(pct) || pct <= 0 || pct > 90) {
       toast.error("Provide a campaign title, promo code, and valid discount (1–90%)");
@@ -264,14 +267,24 @@ export default function PromotionsPage() {
       featuredProductIds: [],
     };
 
-    if (editing) {
-      updatePromotion(editing.id, payload);
-      toast.success(`Updated promotion "${payload.title}" to ${targetType.replace('_', ' ')}`);
-    } else {
-      addPromotion(payload);
-      toast.success(`Created promotion "${payload.title}"`);
+    setSaving(true);
+    try {
+      if (editing) {
+        const ok = await updatePromotion(editing.id, payload);
+        if (ok) {
+          toast.success(`Updated promotion "${payload.title}" to ${targetType.replace('_', ' ')}`);
+          setDialogOpen(false);
+        }
+      } else {
+        const created = await addPromotion(payload);
+        if (created) {
+          toast.success(`Created promotion "${payload.title}"`);
+          setDialogOpen(false);
+        }
+      }
+    } finally {
+      setSaving(false);
     }
-    setDialogOpen(false);
   };
 
   const currentPreviewDestination = deriveDestination({
@@ -502,9 +515,9 @@ export default function PromotionsPage() {
                   <div className="flex items-center gap-2.5">
                     <Switch
                       checked={promo.active}
-                      onCheckedChange={(checked) =>
-                        updatePromotion(promo.id, { active: checked })
-                      }
+                      onCheckedChange={(checked) => {
+                        void updatePromotion(promo.id, { active: checked });
+                      }}
                     />
                     <span className="text-xs font-semibold text-[#33272C]">
                       {promo.active ? "Active" : "Disabled"}
@@ -523,10 +536,12 @@ export default function PromotionsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
+                      onClick={async () => {
                         if (confirm(`Delete promotion "${promo.title}"?`)) {
-                          deletePromotion(promo.id);
-                          toast.success("Promotion deleted");
+                          const ok = await deletePromotion(promo.id);
+                          if (ok) {
+                            toast.success("Promotion deleted");
+                          }
                         }
                       }}
                       className="rounded-full h-8 px-3 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700"
@@ -892,9 +907,14 @@ export default function PromotionsPage() {
               </Button>
               <Button
                 type="submit"
-                className="rounded-full bg-[#B73D67] hover:bg-[#982F53] text-white cursor-pointer"
+                disabled={saving}
+                className="rounded-full bg-[#B73D67] hover:bg-[#982F53] text-white cursor-pointer disabled:opacity-60"
               >
-                {editing ? "Save Changes" : "Create Promotion"}
+                {saving
+                  ? "Saving..."
+                  : editing
+                  ? "Save Changes"
+                  : "Create Promotion"}
               </Button>
             </DialogFooter>
           </form>

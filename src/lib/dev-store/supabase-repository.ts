@@ -23,7 +23,10 @@ import {
   StoreRepository,
 } from "./repository";
 import { executeOrderUpdate, OrderMutationResult } from "@/modules/orders/order-lifecycle";
-import { evaluatePromotionStockout } from "@/modules/catalog/catalog-sync";
+import {
+  doesPromotionScopeProduct,
+  evaluatePromotionStockout,
+} from "@/modules/catalog/catalog-sync";
 import { createSeedData, DevStoreData } from "./seed";
 import { INITIAL_SETTINGS } from "@/data/mock-data";
 import {
@@ -1671,6 +1674,35 @@ export class SupabaseStoreRepository implements StoreRepository {
     return mutation;
   }
 
+  private async syncPromotionStockoutForProduct(updated: Product): Promise<void> {
+    try {
+      const sb = getSupabaseClient();
+      const [allPromotions, allProducts] = await Promise.all([
+        this.listPromotions().catch(() => []),
+        this.listProducts().catch(() => [updated]),
+      ]);
+      const catalogSnapshot = allProducts.some((p) => p.id === updated.id)
+        ? allProducts.map((p) => (p.id === updated.id ? updated : p))
+        : [updated, ...allProducts];
+
+      for (const promo of allPromotions) {
+        if (!doesPromotionScopeProduct(promo, updated)) continue;
+        const isOut = evaluatePromotionStockout(promo, catalogSnapshot);
+        if (promo.isOutOfStock !== isOut) {
+          await sb
+            .from("promotions")
+            .update({
+              is_out_of_stock: isOut,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", promo.id);
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to sync promotion stockout state:", e);
+    }
+  }
+
   async adjustStock(input: {
     productId: string;
     type: "increase" | "decrease";
@@ -1709,24 +1741,7 @@ export class SupabaseStoreRepository implements StoreRepository {
             createdAt: new Date().toISOString(),
           };
 
-          // Evaluate and sync promotion stockout state in Supabase
-          try {
-            const allPromotions = await this.listPromotions().catch(() => []);
-            for (const promo of allPromotions) {
-              const isOut = evaluatePromotionStockout(promo, [updated]);
-              if (promo.isOutOfStock !== isOut) {
-                await sb
-                  .from("promotions")
-                  .update({
-                    is_out_of_stock: isOut,
-                    updated_at: new Date().toISOString(),
-                  })
-                  .eq("id", promo.id);
-              }
-            }
-          } catch (e) {
-            console.warn("Failed to sync promotion stockout state:", e);
-          }
+          await this.syncPromotionStockoutForProduct(updated);
 
           return { product: updated, adjustment };
         }
@@ -1794,24 +1809,7 @@ export class SupabaseStoreRepository implements StoreRepository {
       createdAt: new Date().toISOString(),
     };
 
-    // Evaluate and sync promotion stockout state in Supabase
-    try {
-      const allPromotions = await this.listPromotions().catch(() => []);
-      for (const promo of allPromotions) {
-        const isOut = evaluatePromotionStockout(promo, [updated]);
-        if (promo.isOutOfStock !== isOut) {
-          await sb
-            .from("promotions")
-            .update({
-              is_out_of_stock: isOut,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", promo.id);
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to sync promotion stockout state:", e);
-    }
+    await this.syncPromotionStockoutForProduct(updated);
 
     return { product: updated, adjustment };
   }
