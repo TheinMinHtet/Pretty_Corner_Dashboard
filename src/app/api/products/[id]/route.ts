@@ -4,6 +4,7 @@ import { formatZodError, UpdateProductSchema } from "@/lib/dev-store/schemas";
 import { toStorefrontProduct } from "@/lib/dev-store/mappers";
 import { corsPreflightResponse, jsonWithCors } from "@/lib/dev-store/http";
 import { verifyStaffSession } from "@/lib/security/auth-guard";
+import { isProductVisibleToStorefront } from "@/modules/catalog/catalog-sync";
 
 export async function OPTIONS(request: NextRequest) {
   return corsPreflightResponse(request);
@@ -24,7 +25,10 @@ export async function GET(
       repo.listCategories(),
     ]);
 
-    if (!product || (audience === "storefront" && product.status !== "Active")) {
+    if (
+      !product ||
+      (audience === "storefront" && !isProductVisibleToStorefront(product, categories))
+    ) {
       return jsonWithCors({ error: "Product not found" }, { status: 404 });
     }
 

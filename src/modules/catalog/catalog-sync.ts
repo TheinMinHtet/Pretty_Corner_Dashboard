@@ -386,3 +386,39 @@ export function executeStockAdjustment(
     newNotification,
   };
 }
+
+/**
+ * Returns only categories that are active (`active !== false`).
+ */
+export function filterActiveCategories(categories: Category[]): Category[] {
+  return categories.filter((c) => c.active !== false);
+}
+
+/**
+ * Returns true when a product is Active and its assigned category (if any) is not deactivated.
+ */
+export function isProductVisibleToStorefront(
+  product: Pick<Product, "status" | "categoryId">,
+  categories: Category[]
+): boolean {
+  if (product.status !== "Active") return false;
+  if (!product.categoryId) return true;
+  const cat = categories.find((c) => c.id === product.categoryId);
+  return cat ? cat.active !== false : true;
+}
+
+/**
+ * Filters a product list for storefront visibility, excluding products in deactivated categories.
+ */
+export function filterStorefrontProducts(
+  products: Product[],
+  categories: Category[]
+): Product[] {
+  const inactiveCategoryIds = new Set(
+    categories.filter((c) => c.active === false).map((c) => c.id)
+  );
+  return products.filter(
+    (p) => p.status === "Active" && (!p.categoryId || !inactiveCategoryIds.has(p.categoryId))
+  );
+}
+

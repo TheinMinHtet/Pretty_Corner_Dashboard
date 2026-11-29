@@ -31,6 +31,7 @@ export default function CategoriesPage() {
   const { t } = useLanguage();
 
   const [categories, setCategories] = useState<CategoryWithCount[]>([]);
+  const [statusFilter, setStatusFilter] = useState<"active" | "inactive" | "all">("active");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -50,6 +51,7 @@ export default function CategoriesPage() {
       const sp = new URLSearchParams({
         page: String(page),
         limit: "10",
+        status: statusFilter,
       });
       const res = await fetch(`/api/categories?${sp.toString()}`);
       if (res.ok) {
@@ -64,7 +66,7 @@ export default function CategoriesPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [page]);
+  }, [page, statusFilter]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on page change
@@ -142,9 +144,30 @@ export default function CategoriesPage() {
             {t.categoriesPageSubtitle}
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-4 w-4" /> {t.addCategoryBtn}
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex rounded-xl border border-[#EEDFE5] bg-white p-1">
+            {(["active", "inactive", "all"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(tab);
+                  setPage(1);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors ${
+                  statusFilter === tab
+                    ? "bg-[#B73D67] text-white"
+                    : "text-[#806B73] hover:text-[#33272C]"
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+          <Button onClick={openCreate}>
+            <Plus className="h-4 w-4" /> {t.addCategoryBtn}
+          </Button>
+        </div>
       </div>
 
       {isLoading && categories.length === 0 ? (
@@ -152,10 +175,16 @@ export default function CategoriesPage() {
       ) : categories.length === 0 ? (
         <Card className="p-12 text-center text-[#806B73]">
           <p className="text-sm font-medium text-[#33272C]">
-            No categories found
+            {statusFilter === "inactive"
+              ? "No inactive categories"
+              : statusFilter === "active"
+                ? "No active categories found"
+                : "No categories found"}
           </p>
           <p className="text-xs mt-1">
-            Click &quot;Add Category&quot; to start organizing your catalog.
+            {statusFilter === "inactive"
+              ? "Deactivated categories will appear here so you can reactivate them anytime."
+              : 'Click "Add Category" to start organizing your catalog.'}
           </p>
         </Card>
       ) : (
@@ -201,11 +230,22 @@ export default function CategoriesPage() {
                             toast.success(
                               `${cat.name} ${checked ? "activated" : "deactivated"}`
                             );
-                            setCategories((prev) =>
-                              prev.map((c) =>
-                                c.id === cat.id ? { ...c, active: checked } : c
-                              )
-                            );
+                            const matchesFilter =
+                              statusFilter === "all" ||
+                              (statusFilter === "active" && checked) ||
+                              (statusFilter === "inactive" && !checked);
+                            if (matchesFilter) {
+                              setCategories((prev) =>
+                                prev.map((c) =>
+                                  c.id === cat.id ? { ...c, active: checked } : c
+                                )
+                              );
+                            } else {
+                              setCategories((prev) =>
+                                prev.filter((c) => c.id !== cat.id)
+                              );
+                              setTotal((prev) => Math.max(0, prev - 1));
+                            }
                           }}
                           aria-label={`Toggle ${cat.name} active`}
                         />

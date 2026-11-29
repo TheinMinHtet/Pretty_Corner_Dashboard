@@ -4,6 +4,7 @@ import { CreateProductSchema, formatZodError } from "@/lib/dev-store/schemas";
 import { toStorefrontProduct } from "@/lib/dev-store/mappers";
 import { corsPreflightResponse, jsonWithCors } from "@/lib/dev-store/http";
 import { verifyStaffSession } from "@/lib/security/auth-guard";
+import { filterStorefrontProducts } from "@/modules/catalog/catalog-sync";
 
 export async function OPTIONS(request: NextRequest) {
   return corsPreflightResponse(request);
@@ -76,8 +77,9 @@ export async function GET(request: NextRequest) {
     ]);
 
     if (audience === "storefront") {
+      const visibleProducts = filterStorefrontProducts(products, categories);
       return jsonWithCors({
-        products: products.map((p) => toStorefrontProduct(p, categories)),
+        products: visibleProducts.map((p) => toStorefrontProduct(p, categories)),
       });
     }
 

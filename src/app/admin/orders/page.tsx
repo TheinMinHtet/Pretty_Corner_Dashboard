@@ -210,7 +210,7 @@ export default function OrdersPage() {
     try {
       await refreshData();
       await fetchOrders();
-      toast.success("Orders revalidated from database");
+      toast.success("Orders refreshed");
     } catch {
       toast.error("Failed to refresh orders");
     } finally {
@@ -498,9 +498,9 @@ export default function OrdersPage() {
                     <SelectValue placeholder="Sort orders" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="newest">Newest First (Recent)</SelectItem>
-                    <SelectItem value="oldest">Oldest First (FIFO)</SelectItem>
-                    <SelectItem value="highest_value">Most Spending (High Total)</SelectItem>
+                    <SelectItem value="newest">Newest First</SelectItem>
+                    <SelectItem value="oldest">Oldest First</SelectItem>
+                    <SelectItem value="highest_value">Highest Total</SelectItem>
                     <SelectItem value="lowest_value">Lowest Total</SelectItem>
                     <SelectItem value="reference_asc">Order ID (A–Z)</SelectItem>
                   </SelectContent>
@@ -648,10 +648,10 @@ export default function OrdersPage() {
                 <Truck className="h-6 w-6" />
               </div>
               <p className="text-sm font-semibold text-[#38262E]">
-                No orders match your criteria
+                No matching orders
               </p>
               <p className="text-xs text-[#7A6870] mt-1">
-                Try adjusting your date range, status, or search query.
+                Try a different date range, status, or search term.
               </p>
               {activeFilterCount > 0 && (
                 <Button
@@ -682,15 +682,15 @@ export default function OrdersPage() {
                       )}
                     </button>
                   </TableHead>
-                  <TableHead>
+                  <TableHead className="whitespace-nowrap">
                     <span className="font-semibold text-[#38262E]">Order ID</span>
                   </TableHead>
-                  <TableHead className="font-semibold text-[#38262E]">Customer</TableHead>
-                  <TableHead className="hidden md:table-cell font-semibold text-[#38262E]">Phone</TableHead>
-                  <TableHead className="hidden sm:table-cell font-semibold text-[#38262E]">Date</TableHead>
-                  <TableHead className="font-semibold text-[#38262E]">Total</TableHead>
-                  <TableHead className="font-semibold text-[#38262E]">Status</TableHead>
-                  <TableHead className="text-right pr-4 font-semibold text-[#38262E]">Actions</TableHead>
+                  <TableHead className="min-w-[210px] font-semibold text-[#38262E]">Customer</TableHead>
+                  <TableHead className="hidden md:table-cell whitespace-nowrap font-semibold text-[#38262E]">Phone</TableHead>
+                  <TableHead className="hidden sm:table-cell whitespace-nowrap font-semibold text-[#38262E]">Date</TableHead>
+                  <TableHead className="whitespace-nowrap font-semibold text-[#38262E]">Total</TableHead>
+                  <TableHead className="min-w-[175px] font-semibold text-[#38262E]">Status</TableHead>
+                  <TableHead className="text-right pr-4 whitespace-nowrap font-semibold text-[#38262E]">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className={cn("transition-opacity duration-200", isLoading && "opacity-40 pointer-events-none")}>
@@ -712,7 +712,7 @@ export default function OrdersPage() {
                           )}
                         </button>
                       </TableCell>
-                      <TableCell className="font-semibold font-mono">
+                      <TableCell className="font-semibold font-mono whitespace-nowrap">
                         <Link
                           href={`/admin/orders/${order.id}`}
                           className="text-[#B73D67] hover:underline"
@@ -720,28 +720,28 @@ export default function OrdersPage() {
                           {order.reference}
                         </Link>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="min-w-[210px] max-w-[280px]">
                         <div>
-                          <p className="font-semibold text-[#38262E]">
+                          <p className="font-semibold text-[#38262E] leading-snug">
                             {order.customerName}
                           </p>
-                          <p className="text-xs text-[#7A6870]">
+                          <p className="text-xs text-[#7A6870] mt-0.5">
                             {order.township}, {order.city}
                           </p>
                           {order.nearbyLandmark && (
-                            <p className="text-[10px] text-amber-800 italic">
+                            <p className="text-[10px] text-amber-800 italic mt-0.5">
                               Near {order.nearbyLandmark}
                             </p>
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="hidden md:table-cell text-xs font-mono text-[#7A6870]">
+                      <TableCell className="hidden md:table-cell text-xs font-mono whitespace-nowrap text-[#7A6870]">
                         {order.customerPhone}
                       </TableCell>
-                      <TableCell className="hidden sm:table-cell text-xs text-[#7A6870]">
+                      <TableCell className="hidden sm:table-cell text-xs whitespace-nowrap text-[#7A6870]">
                         {formatDate(order.createdAt)}
                       </TableCell>
-                      <TableCell className="font-semibold whitespace-nowrap text-[#38262E]">
+                      <TableCell className="font-semibold whitespace-nowrap tabular-nums text-[#38262E]">
                         {formatMMK(order.total)}
                         {order.total >= 100000 && (
                           <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#FCEEF2] text-[#B73D67]">
@@ -749,7 +749,7 @@ export default function OrdersPage() {
                           </span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="min-w-[175px]">
                         <div className="flex flex-col gap-1.5">
                           <UnifiedStatusSelector
                             orderStatus={order.orderStatus}
@@ -764,12 +764,18 @@ export default function OrdersPage() {
                               )
                             }
                           />
-                          <div className="flex items-center gap-1.5 text-[10px] text-[#7A6870] pl-0.5">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#7A6870] pl-0.5">
                             <span>{order.paymentMethod}</span>
                             {order.deliveryMethod && (
                               <>
                                 <span>·</span>
-                                <span className="capitalize">{order.deliveryMethod}</span>
+                                <span>
+                                  {order.deliveryMethod === "pickup"
+                                    ? "Store Pickup"
+                                    : order.deliveryMethod === "courier"
+                                    ? "Courier"
+                                    : order.deliveryMethod}
+                                </span>
                               </>
                             )}
                             {order.transactionReference && (
@@ -783,7 +789,7 @@ export default function OrdersPage() {
                           </div>
                         </div>
                       </TableCell>
-                      <TableCell className="text-right pr-4">
+                      <TableCell className="text-right pr-4 whitespace-nowrap">
                         <Button variant="ghost" size="sm" asChild aria-label={`View order ${order.reference}`}>
                           <Link href={`/admin/orders/${order.id}`} className="text-[#B73D67] hover:bg-[#FCEEF2] rounded-lg">
                             <Eye className="h-4 w-4" />
