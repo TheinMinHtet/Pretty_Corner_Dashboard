@@ -1006,9 +1006,16 @@ export class JsonFileStoreRepository implements StoreRepository {
       }
 
       let updatedPromotions = data.promotions;
-      if (input.appliedPromotionId) {
+      if (mappedPaymentStatus === "Paid" && (input.appliedPromotionId || input.promoCode)) {
+        const targetCode = input.promoCode?.trim().toUpperCase();
         updatedPromotions = data.promotions.map((p) => {
-          if (p.id === input.appliedPromotionId) {
+          const matchesId = Boolean(
+            input.appliedPromotionId && p.id === input.appliedPromotionId
+          );
+          const matchesCode = Boolean(
+            targetCode && p.code && p.code.trim().toUpperCase() === targetCode
+          );
+          if (matchesId || matchesCode) {
             return {
               ...p,
               usageCount: (p.usageCount || 0) + 1,
@@ -1052,6 +1059,7 @@ export class JsonFileStoreRepository implements StoreRepository {
         actorName: actor,
         lowStockAlertEnabled: data.settings.notifications.lowStockAlert,
         promotions: data.promotions,
+        categories: data.categories,
       });
 
       let nextNotifications = data.notifications;
@@ -1099,6 +1107,7 @@ export class JsonFileStoreRepository implements StoreRepository {
           reason: input.reason,
           promotions: data.promotions,
           allProducts: data.products,
+          categories: data.categories,
           lowStockAlertEnabled: data.settings.notifications.lowStockAlert,
         }
       );

@@ -1,4 +1,10 @@
-import { NotificationItem, Product, StockAdjustment, Promotion } from "@/types/admin";
+import {
+  Category,
+  NotificationItem,
+  Product,
+  Promotion,
+  StockAdjustment,
+} from "@/types/admin";
 import { generateId } from "@/lib/utils";
 
 export interface NormalizedProductDraft {
@@ -148,10 +154,40 @@ export function applyStockAdjustment(
 }
 
 /**
+ * Matches a product against a category promotion target (which may be a category slug or UUID).
+ */
+export function matchesCategoryTarget(
+  product: Product,
+  catTarget: string,
+  categories?: Category[]
+): boolean {
+  const normalizedTarget = catTarget.trim().toLowerCase();
+  if (!normalizedTarget) return false;
+
+  if (
+    product.categoryId?.toLowerCase() === normalizedTarget ||
+    product.subcategory?.toLowerCase() === normalizedTarget
+  ) {
+    return true;
+  }
+
+  const matchedCat = categories?.find(
+    (c) =>
+      c.slug.toLowerCase() === normalizedTarget ||
+      c.id.toLowerCase() === normalizedTarget
+  );
+  return Boolean(matchedCat && product.categoryId === matchedCat.id);
+}
+
+/**
  * Returns true if the given product belongs to the promotion's stock-tracked scope.
  * ENTIRE_STORE promotions do not track individual product stockouts so manual overrides remain intact.
  */
-export function doesPromotionScopeProduct(promo: Promotion, product: Product): boolean {
+export function doesPromotionScopeProduct(
+  promo: Promotion,
+  product: Product,
+  categories?: Category[]
+): boolean {
   if (promo.targetType === "SINGLE_PRODUCT") {
     const target = promo.targetSlug || promo.featuredProductIds?.[0];
     if (!target) return false;
@@ -161,10 +197,7 @@ export function doesPromotionScopeProduct(promo: Promotion, product: Product): b
   if (promo.targetType === "CATEGORY") {
     const catTarget = promo.targetSlug;
     if (!catTarget) return false;
-    return (
-      product.categoryId === catTarget ||
-      (Boolean(product.subcategory) && product.subcategory === catTarget)
-    );
+    return matchesCategoryTarget(product, catTarget, categories);
   }
 
   if (promo.featuredProductIds && promo.featuredProductIds.length > 0) {
@@ -177,10 +210,54 @@ export function doesPromotionScopeProduct(promo: Promotion, product: Product): b
   return false;
 }
 
+export interface PromotionScopeStockSummary {
+  totalCount: number;
+  inStockCount: number;
+  outOfStockCount: number;
+}
+
+/**
+ * Summarizes live stock availability for the products targeted by a promotion configuration.
+ */
+export function getPromotionScopeStockSummary(
+  targetType: Promotion["targetType"],
+  targetSlug: string | null | undefined,
+  products: Product[],
+  categories?: Category[]
+): PromotionScopeStockSummary {
+  let scoped: Product[] = [];
+  if (targetType === "SINGLE_PRODUCT") {
+    if (targetSlug) {
+      scoped = products.filter(
+        (p) => p.id === targetSlug || p.slug === targetSlug
+      );
+    }
+  } else if (targetType === "CATEGORY") {
+    if (targetSlug) {
+      scoped = products.filter((p) =>
+        matchesCategoryTarget(p, targetSlug, categories)
+      );
+    }
+  } else {
+    scoped = products.filter((p) => p.status !== "Archived");
+  }
+
+  const inStockCount = scoped.filter((p) => (p.stock || 0) > 0).length;
+  return {
+    totalCount: scoped.length,
+    inStockCount,
+    outOfStockCount: scoped.length - inStockCount,
+  };
+}
+
 /**
  * Evaluates whether a promotion should be flagged as out-of-stock based on current catalog products stock.
  */
-export function evaluatePromotionStockout(promo: Promotion, products: Product[]): boolean {
+export function evaluatePromotionStockout(
+  promo: Promotion,
+  products: Product[],
+  categories?: Category[]
+): boolean {
   if (promo.targetType === "SINGLE_PRODUCT") {
     const target = promo.targetSlug || promo.featuredProductIds?.[0];
     if (!target) return false;
@@ -192,10 +269,8 @@ export function evaluatePromotionStockout(promo: Promotion, products: Product[])
   if (promo.targetType === "CATEGORY") {
     const catTarget = promo.targetSlug;
     if (!catTarget) return false;
-    const linked = products.filter(
-      (p) =>
-        p.categoryId === catTarget ||
-        (Boolean(p.subcategory) && p.subcategory === catTarget)
+    const linked = products.filter((p) =>
+      matchesCategoryTarget(p, catTarget, categories)
     );
     if (linked.length === 0) return false;
     return linked.every((p) => (p.stock || 0) <= 0);
@@ -234,6 +309,7 @@ export function executeStockAdjustment(
     reason?: string;
     promotions?: Promotion[];
     allProducts?: Product[];
+    categories?: Category[];
     lowStockAlertEnabled?: boolean;
   }
 ): DeepStockAdjustmentResult {
@@ -255,10 +331,14 @@ export function executeStockAdjustment(
   let updatedPromotions: Promotion[] | undefined;
   if (options.promotions && options.promotions.length > 0) {
     updatedPromotions = options.promotions.map((promo) => {
-      if (!doesPromotionScopeProduct(promo, updatedProduct)) {
+      if (!doesPromotionScopeProduct(promo, updatedProduct, options.categories)) {
         return promo;
       }
-      const isOut = evaluatePromotionStockout(promo, catalogSnapshot);
+      const isOut = evaluatePromotionStockout(
+        promo,
+        catalogSnapshot,
+        options.categories
+      );
       if (promo.isOutOfStock !== isOut) {
         return {
           ...promo,

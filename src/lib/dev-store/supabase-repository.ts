@@ -1576,6 +1576,14 @@ export class SupabaseStoreRepository implements StoreRepository {
           });
         }
       }
+
+      // Option A (Paid-Only Quota): atomically sync quota only when created already Paid
+      const effectivePaymentStatus = (
+        input.paymentStatus ?? defaultPaymentStatus
+      ).toLowerCase();
+      if (effectivePaymentStatus === "paid" && input.promoCode) {
+        await sb.rpc("sync_order_promotion_quota", { p_order_id: orderId });
+      }
     }
 
     const created = await this.getOrder(orderId);
@@ -1593,12 +1601,16 @@ export class SupabaseStoreRepository implements StoreRepository {
     const existing = await this.getOrder(id);
     if (!existing) return null;
 
-    const allProducts = await this.listProducts();
-    const allPromotions = await this.listPromotions().catch(() => []);
+    const [allProducts, allPromotions, allCategories] = await Promise.all([
+      this.listProducts(),
+      this.listPromotions().catch(() => []),
+      this.listCategories().catch(() => []),
+    ]);
     const mutation = executeOrderUpdate(existing, input, allProducts, {
       actorName: "Staff",
       lowStockAlertEnabled: true,
       promotions: allPromotions,
+      categories: allCategories,
     });
 
     const patch: Record<string, unknown> = {
@@ -1635,19 +1647,39 @@ export class SupabaseStoreRepository implements StoreRepository {
       }
     }
 
-    // Persist affected promotion quota & stockout restorations
+    // Atomically synchronize promotion quota in Postgres (prevents double-counting)
+    const { data: quotaSync, error: quotaErr } = await sb.rpc(
+      "sync_order_promotion_quota",
+      { p_order_id: existing.id }
+    );
+    if (quotaErr) {
+      console.warn("sync_order_promotion_quota warning:", quotaErr);
+    }
+
+    if (
+      quotaSync &&
+      typeof quotaSync === "object" &&
+      "changed" in quotaSync &&
+      quotaSync.changed &&
+      quotaSync.promotionId &&
+      typeof quotaSync.usageCount === "number"
+    ) {
+      const syncedPromoId = String(quotaSync.promotionId);
+      const syncedCount = quotaSync.usageCount;
+      const basePromos = mutation.updatedPromotions ?? allPromotions;
+      mutation.updatedPromotions = basePromos.map((p) =>
+        p.id === syncedPromoId ? { ...p, usageCount: syncedCount } : p
+      );
+    }
+
+    // Persist affected promotion stockout restorations
     if (mutation.updatedPromotions && mutation.updatedPromotions.length > 0) {
       for (const promo of mutation.updatedPromotions) {
         const prev = allPromotions.find((p) => p.id === promo.id);
-        if (
-          prev &&
-          (prev.usageCount !== promo.usageCount ||
-            prev.isOutOfStock !== promo.isOutOfStock)
-        ) {
+        if (prev && prev.isOutOfStock !== promo.isOutOfStock) {
           await sb
             .from("promotions")
             .update({
-              usage_count: promo.usageCount,
               is_out_of_stock: promo.isOutOfStock,
               updated_at: new Date().toISOString(),
             })
@@ -1677,17 +1709,22 @@ export class SupabaseStoreRepository implements StoreRepository {
   private async syncPromotionStockoutForProduct(updated: Product): Promise<void> {
     try {
       const sb = getSupabaseClient();
-      const [allPromotions, allProducts] = await Promise.all([
+      const [allPromotions, allProducts, allCategories] = await Promise.all([
         this.listPromotions().catch(() => []),
         this.listProducts().catch(() => [updated]),
+        this.listCategories().catch(() => []),
       ]);
       const catalogSnapshot = allProducts.some((p) => p.id === updated.id)
         ? allProducts.map((p) => (p.id === updated.id ? updated : p))
         : [updated, ...allProducts];
 
       for (const promo of allPromotions) {
-        if (!doesPromotionScopeProduct(promo, updated)) continue;
-        const isOut = evaluatePromotionStockout(promo, catalogSnapshot);
+        if (!doesPromotionScopeProduct(promo, updated, allCategories)) continue;
+        const isOut = evaluatePromotionStockout(
+          promo,
+          catalogSnapshot,
+          allCategories
+        );
         if (promo.isOutOfStock !== isOut) {
           await sb
             .from("promotions")

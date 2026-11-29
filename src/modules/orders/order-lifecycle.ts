@@ -1,5 +1,6 @@
 import {
   ActivityLogItem,
+  Category,
   NotificationItem,
   Order,
   OrderStatus,
@@ -13,6 +14,7 @@ import { generateId } from "@/lib/utils";
 import {
   doesPromotionScopeProduct,
   evaluatePromotionStockout,
+  matchesCategoryTarget,
 } from "@/modules/catalog/catalog-sync";
 
 export interface OrderTransitionResult {
@@ -48,6 +50,7 @@ export interface OrderUpdateExecutionOptions {
   actorName: string;
   lowStockAlertEnabled?: boolean;
   promotions?: Promotion[];
+  categories?: Category[];
 }
 
 /**
@@ -168,6 +171,25 @@ export function settleOrderPayment(
 }
 
 /**
+ * Returns true if the order currently counts toward a promotion's redemption quota.
+ * Option A (Paid-Only Quota): Only confirmed/paid, non-cancelled/expired/failed orders consume quota.
+ */
+export function isOrderQuotaCounted(
+  order: Pick<Order, "orderStatus" | "paymentStatus">
+): boolean {
+  if (
+    order.orderStatus === "Cancelled" ||
+    order.orderStatus === "Expired" ||
+    order.paymentStatus === "Cancelled" ||
+    order.paymentStatus === "Expired" ||
+    order.paymentStatus === "Failed"
+  ) {
+    return false;
+  }
+  return order.paymentStatus === "Paid" || order.orderStatus === "Shipped";
+}
+
+/**
  * Deep Domain Orchestrator:
  * Executes order updates with complete invariant enforcement:
  * 1. Status transitions with automatic stock restoration.
@@ -175,6 +197,7 @@ export function settleOrderPayment(
  * 3. Low stock and out-of-stock notification triggers.
  * 4. Audit activity logging and timeline event logging.
  * 5. Payment status and transaction reference settlement.
+ * 6. Promotion quota synchronization & stockout re-evaluation.
  */
 export function executeOrderUpdate(
   order: Order,
@@ -183,6 +206,7 @@ export function executeOrderUpdate(
   options: OrderUpdateExecutionOptions
 ): OrderMutationResult {
   const now = new Date().toISOString();
+  const wasQuotaCounted = isOrderQuotaCounted(order);
   let workingOrder: Order = { ...order };
   let workingProducts: Product[] = [...currentProducts];
   let workingPromotions: Promotion[] | undefined = options.promotions
@@ -210,53 +234,6 @@ export function executeOrderUpdate(
     workingProducts = transition.updatedProducts;
     newAdjustments.push(...transition.newAdjustments);
     timelineNote = transition.timelineNote;
-
-    // Invariant: If cancelling an order, restore promotional quota & re-evaluate stockout
-    if (input.orderStatus === "Cancelled" && prevStatus !== "Cancelled" && workingPromotions) {
-      const targetPromoId = workingOrder.appliedPromotionId;
-      const targetCode = workingOrder.promoCode?.trim().toUpperCase();
-      const restoredProductIds = new Set(newAdjustments.map((adj) => adj.productId));
-      const restoredProducts = workingProducts.filter((p) =>
-        restoredProductIds.has(p.id)
-      );
-
-      workingPromotions = workingPromotions.map((promo) => {
-        const matchesId = Boolean(targetPromoId && promo.id === targetPromoId);
-        const matchesCode = Boolean(
-          targetCode && promo.code && promo.code.trim().toUpperCase() === targetCode
-        );
-        const affectsPromoScope = restoredProducts.some((p) =>
-          doesPromotionScopeProduct(promo, p)
-        );
-
-        if (matchesId || matchesCode) {
-          const nextCount = Math.max(0, (promo.usageCount ?? 0) - 1);
-          const isOut = affectsPromoScope
-            ? evaluatePromotionStockout(promo, workingProducts)
-            : promo.isOutOfStock;
-          return {
-            ...promo,
-            usageCount: nextCount,
-            isOutOfStock: isOut,
-            updatedAt: now,
-          };
-        }
-
-        // Re-evaluate stockout state only when restored products fall in this promotion's scope
-        if (affectsPromoScope) {
-          const isOut = evaluatePromotionStockout(promo, workingProducts);
-          if (promo.isOutOfStock !== isOut) {
-            return {
-              ...promo,
-              isOutOfStock: isOut,
-              updatedAt: now,
-            };
-          }
-        }
-
-        return promo;
-      });
-    }
 
     // Invariant: Transitioning to Shipped increments soldCount
     if ((prevStatus === "Shipped") !== (input.orderStatus === "Shipped")) {
@@ -399,6 +376,55 @@ export function executeOrderUpdate(
     );
   }
 
+  // 4. Promotion Quota & Stockout Synchronization across all order/payment transitions
+  if (workingPromotions) {
+    const isNowQuotaCounted = isOrderQuotaCounted(workingOrder);
+    const quotaDelta = (isNowQuotaCounted ? 1 : 0) - (wasQuotaCounted ? 1 : 0);
+    const restoredProductIds = new Set(newAdjustments.map((adj) => adj.productId));
+    const restoredProducts = workingProducts.filter((p) =>
+      restoredProductIds.has(p.id)
+    );
+
+    if (quotaDelta !== 0 || restoredProducts.length > 0) {
+      const targetPromoId = workingOrder.appliedPromotionId;
+      const targetCode = workingOrder.promoCode?.trim().toUpperCase();
+
+      workingPromotions = workingPromotions.map((promo) => {
+        const matchesId = Boolean(targetPromoId && promo.id === targetPromoId);
+        const matchesCode = Boolean(
+          targetCode && promo.code && promo.code.trim().toUpperCase() === targetCode
+        );
+        const affectsPromoScope =
+          restoredProducts.length > 0 &&
+          restoredProducts.some((p) =>
+            doesPromotionScopeProduct(promo, p, options.categories)
+          );
+
+        const nextCount =
+          (matchesId || matchesCode) && quotaDelta !== 0
+            ? Math.max(0, (promo.usageCount ?? 0) + quotaDelta)
+            : promo.usageCount;
+        const nextOutOfStock = affectsPromoScope
+          ? evaluatePromotionStockout(promo, workingProducts, options.categories)
+          : promo.isOutOfStock;
+
+        if (
+          nextCount !== promo.usageCount ||
+          nextOutOfStock !== promo.isOutOfStock
+        ) {
+          return {
+            ...promo,
+            usageCount: nextCount,
+            isOutOfStock: nextOutOfStock,
+            updatedAt: now,
+          };
+        }
+
+        return promo;
+      });
+    }
+  }
+
   return {
     updatedOrder: workingOrder,
     updatedProducts: workingProducts,
@@ -427,7 +453,8 @@ export function evaluateOrderPromotion(
   promotions: Promotion[],
   items: Array<{ productId: string; price: number; quantity: number }>,
   subtotal: number,
-  catalogProducts: Product[]
+  catalogProducts: Product[],
+  categories?: Category[]
 ): DiscountEvaluationResult {
   if (!promoCode || !promoCode.trim()) {
     return { valid: true, discountAmount: 0 };
@@ -475,16 +502,12 @@ export function evaluateOrderPromotion(
   if (promo.targetType === "ENTIRE_STORE") {
     eligibleSubtotal = subtotal;
   } else if (promo.targetType === "CATEGORY") {
-    const targetCat = (promo.targetSlug || "").toLowerCase();
+    const targetCat = promo.targetSlug || "";
     for (const item of items) {
       const prod = catalogProducts.find(
         (p) => p.id === item.productId || p.slug === item.productId
       );
-      if (
-        prod &&
-        (prod.categoryId?.toLowerCase() === targetCat ||
-          prod.subcategory?.toLowerCase() === targetCat)
-      ) {
+      if (prod && matchesCategoryTarget(prod, targetCat, categories)) {
         eligibleSubtotal += item.price * item.quantity;
       }
     }

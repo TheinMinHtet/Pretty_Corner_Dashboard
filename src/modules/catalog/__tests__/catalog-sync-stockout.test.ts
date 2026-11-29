@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import {
   evaluatePromotionStockout,
   executeStockAdjustment,
+  getPromotionScopeStockSummary,
 } from '../catalog-sync';
 import { evaluateOrderPromotion } from '../../orders/order-lifecycle';
 import {
   CreatePromotionSchema,
   UpdatePromotionSchema,
 } from '../../../lib/dev-store/schemas';
-import { Product, Promotion } from '@/types/admin';
+import { Category, Product, Promotion } from '@/types/admin';
 
 describe('evaluatePromotionStockout', () => {
   const mockProducts: Product[] = [
@@ -260,5 +261,110 @@ describe('CreatePromotionSchema & Depleted / Out-of-Stock State', () => {
     const allowed = evaluateOrderPromotion('TOGGLE15', [restoredPromo], items, 20000, []);
     assert.equal(allowed.valid, true);
     assert.equal(allowed.discountAmount, 3000);
+  });
+
+  test('CATEGORY slug resolves against Supabase UUID categoryId via categories list', () => {
+    const categories: Category[] = [
+      {
+        id: 'uuid-cat-skincare',
+        name: 'Skincare',
+        slug: 'skincare',
+        description: '',
+        active: true,
+        createdAt: '2026-01-01',
+      },
+    ];
+    const uuidProducts: Product[] = [
+      {
+        id: 'p-1',
+        slug: 'rose-water',
+        name: 'Rose Water Mist',
+        sku: 'RW-001',
+        description: '',
+        brand: 'Pretty Corner',
+        lowStockThreshold: 10,
+        status: 'Active',
+        regularPrice: 20000,
+        stock: 3,
+        categoryId: 'uuid-cat-skincare',
+        images: [],
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+        soldCount: 0,
+      },
+      {
+        id: 'p-2',
+        slug: 'serum-glow',
+        name: 'Glow Serum',
+        sku: 'SG-002',
+        description: '',
+        brand: 'Pretty Corner',
+        lowStockThreshold: 10,
+        status: 'Active',
+        regularPrice: 35000,
+        stock: 1,
+        categoryId: 'uuid-cat-skincare',
+        images: [],
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+        soldCount: 0,
+      },
+    ];
+    const catPromo: Promotion = {
+      id: 'p-cat-uuid',
+      title: 'Skincare Slug Promo',
+      subtitle: '',
+      code: 'SKINUUID',
+      discountPercentage: 10,
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      active: true,
+      targetType: 'CATEGORY',
+      targetSlug: 'skincare',
+      redemptionMethod: 'CODE',
+      usageCount: 0,
+      bannerColor: '#FCEEF2',
+      featuredProductIds: [],
+      isOutOfStock: true,
+    };
+
+    // Restocking/adjusting p-2 to 0 while p-1 still has stock (3) must clear isOutOfStock to false
+    const partialDeplete = executeStockAdjustment(uuidProducts[1], 'decrease', 1, {
+      actorName: 'Admin',
+      promotions: [catPromo],
+      allProducts: uuidProducts,
+      categories,
+    });
+    assert.equal(partialDeplete.updatedPromotions?.[0].isOutOfStock, false);
+
+    // Summary reflects 1 of 2 products in stock
+    const summary = getPromotionScopeStockSummary(
+      'CATEGORY',
+      'skincare',
+      [uuidProducts[0], partialDeplete.updatedProduct],
+      categories
+    );
+    assert.deepEqual(summary, { totalCount: 2, inStockCount: 1, outOfStockCount: 1 });
+
+    // Checkout discount matches UUID product via category slug
+    const evalResult = evaluateOrderPromotion(
+      'SKINUUID',
+      [{ ...catPromo, isOutOfStock: false }],
+      [{ productId: 'p-1', price: 20000, quantity: 1 }],
+      20000,
+      uuidProducts,
+      categories
+    );
+    assert.equal(evalResult.valid, true);
+    assert.equal(evalResult.discountAmount, 2000);
+
+    // Depleting the last in-stock product (p-1) flips isOutOfStock to true
+    const fullDeplete = executeStockAdjustment(uuidProducts[0], 'decrease', 3, {
+      actorName: 'Admin',
+      promotions: [catPromo],
+      allProducts: [uuidProducts[0], partialDeplete.updatedProduct],
+      categories,
+    });
+    assert.equal(fullDeplete.updatedPromotions?.[0].isOutOfStock, true);
   });
 });

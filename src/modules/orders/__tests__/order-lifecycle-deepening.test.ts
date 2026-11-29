@@ -102,10 +102,11 @@ test("executeOrderUpdate: order cancellation restores stock and logs inventory a
   assert.equal(result.newAdjustments[0].newStock, 10);
 });
 
-test("executeOrderUpdate: order cancellation restores promotion usage quota and syncs stockout", () => {
+test("executeOrderUpdate: paid order cancellation restores promotion usage quota and syncs stockout", () => {
   const product = createMockProduct({ stock: 0 }); // Was 0 before cancellation
   const order = createMockOrder({
     orderStatus: "Confirmed",
+    paymentStatus: "Paid",
     appliedPromotionId: "promo-1",
     promoCode: "GLOW10",
   });
@@ -130,7 +131,7 @@ test("executeOrderUpdate: order cancellation restores promotion usage quota and 
   assert.ok(result.updatedPromotions);
   const updatedPromo = result.updatedPromotions.find((p) => p.id === "promo-1");
   assert.ok(updatedPromo);
-  // Usage count should decrement by 1: 5 -> 4
+  // Paid order cancelled -> usage count decrements by 1: 5 -> 4
   assert.equal(updatedPromo.usageCount, 4);
   // Stock restored from 0 to 2, so isOutOfStock becomes false
   assert.equal(updatedPromo.isOutOfStock, false);
@@ -170,4 +171,71 @@ test("executeOrderUpdate: generates low-stock alert when stock reaches or drops 
 
   assert.equal(result.updatedOrder.id, "ord-1");
   assert.equal(result.updatedProducts.length, 1);
+});
+
+test("executeOrderUpdate (Option A Paid-Only Quota): Pending -> Paid increments quota, Paid -> Failed/Expired/Pending decrements, Reactivation increments", () => {
+  const product = createMockProduct({ stock: 10 });
+  const promo = createMockPromotion({
+    id: "promo-1",
+    code: "GLOW10",
+    usageCount: 2,
+  });
+
+  // 1. Pending -> Paid (unified status: Shipped + Paid) increments quota 2 -> 3
+  const pendingOrder = createMockOrder({
+    orderStatus: "Pending",
+    paymentStatus: "Pending",
+    appliedPromotionId: undefined,
+    promoCode: "GLOW10",
+  });
+  const toPaid = executeOrderUpdate(
+    pendingOrder,
+    { orderStatus: "Shipped", paymentStatus: "Paid" },
+    [product],
+    { actorName: "Admin", promotions: [promo] }
+  );
+  const promoAfterPaid = toPaid.updatedPromotions?.find((p) => p.id === "promo-1");
+  assert.equal(promoAfterPaid?.usageCount, 3);
+
+  // 2. Paid -> Failed (only paymentStatus changes) decrements quota 3 -> 2
+  const toFailed = executeOrderUpdate(
+    toPaid.updatedOrder,
+    { orderStatus: "Pending", paymentStatus: "Failed" },
+    [product],
+    { actorName: "Admin", promotions: toPaid.updatedPromotions }
+  );
+  const promoAfterFailed = toFailed.updatedPromotions?.find((p) => p.id === "promo-1");
+  assert.equal(promoAfterFailed?.usageCount, 2);
+
+  // 3. Failed -> Paid reactivates and increments quota 2 -> 3
+  const reactivated = executeOrderUpdate(
+    toFailed.updatedOrder,
+    { orderStatus: "Shipped", paymentStatus: "Paid" },
+    [product],
+    { actorName: "Admin", promotions: toFailed.updatedPromotions }
+  );
+  const promoAfterReactivate = reactivated.updatedPromotions?.find((p) => p.id === "promo-1");
+  assert.equal(promoAfterReactivate?.usageCount, 3);
+
+  // 4. Paid -> Expired decrements quota 3 -> 2
+  const toExpired = executeOrderUpdate(
+    reactivated.updatedOrder,
+    { orderStatus: "Expired", paymentStatus: "Expired" },
+    [product],
+    { actorName: "Admin", promotions: reactivated.updatedPromotions }
+  );
+  const promoAfterExpired = toExpired.updatedPromotions?.find((p) => p.id === "promo-1");
+  assert.equal(promoAfterExpired?.usageCount, 2);
+
+  // 5. Unpaid Pending -> Cancelled leaves quota unchanged (2 -> 2)
+  const pendingCancelled = executeOrderUpdate(
+    pendingOrder,
+    { orderStatus: "Cancelled", paymentStatus: "Cancelled" },
+    [product],
+    { actorName: "Admin", promotions: toExpired.updatedPromotions }
+  );
+  const promoAfterPendingCancel = pendingCancelled.updatedPromotions?.find(
+    (p) => p.id === "promo-1"
+  );
+  assert.equal(promoAfterPendingCancel?.usageCount, 2);
 });
