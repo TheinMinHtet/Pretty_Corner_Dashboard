@@ -61,7 +61,10 @@ export function ProductForm({ initialProduct, mode }: ProductFormProps) {
     }
   }, [categories.length]);
 
-  const activeCategories = categories.length > 0 ? categories : localCategories;
+  const allCategories = categories.length > 0 ? categories : localCategories;
+  const activeCategories = allCategories.filter(
+    (c) => c.active !== false || c.id === initialProduct?.categoryId
+  );
 
   const [name, setName] = useState(initialProduct?.name ?? "");
   const [description, setDescription] = useState(

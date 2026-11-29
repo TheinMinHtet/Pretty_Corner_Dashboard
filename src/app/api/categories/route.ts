@@ -3,6 +3,7 @@ import { getStoreRepository } from "@/lib/dev-store/repository";
 import { CreateCategorySchema, formatZodError } from "@/lib/dev-store/schemas";
 import { corsPreflightResponse, jsonWithCors } from "@/lib/dev-store/http";
 import { verifyStaffSession } from "@/lib/security/auth-guard";
+import { filterActiveCategories } from "@/modules/catalog/catalog-sync";
 
 export async function OPTIONS(request: NextRequest) {
   return corsPreflightResponse(request);
@@ -13,19 +14,31 @@ export async function GET(request: NextRequest) {
     const repo = getStoreRepository();
     const { searchParams } = new URL(request.url);
     const all = searchParams.get("all") === "true";
+    const audience = searchParams.get("audience");
+    const activeOnly = audience === "storefront" || searchParams.get("activeOnly") === "true";
+    const statusParam = searchParams.get("status");
+    const status =
+      statusParam === "active" || statusParam === "inactive" || statusParam === "all"
+        ? statusParam
+        : undefined;
     const pageParam = searchParams.get("page");
     const limitParam = searchParams.get("limit");
     const q = searchParams.get("q") ?? undefined;
 
     if (all || (!pageParam && !limitParam)) {
       const categories = await repo.listCategories();
-      return jsonWithCors({ categories }, undefined, undefined, request);
+      return jsonWithCors(
+        { categories: activeOnly ? filterActiveCategories(categories) : categories },
+        undefined,
+        undefined,
+        request
+      );
     }
 
     const page = pageParam ? Math.max(1, parseInt(pageParam, 10) || 1) : 1;
     const limit = limitParam ? Math.min(10, Math.max(1, parseInt(limitParam, 10) || 10)) : 10;
 
-    const result = await repo.listCategoriesPaginated({ page, limit, q });
+    const result = await repo.listCategoriesPaginated({ page, limit, q, status });
     return jsonWithCors({
       categories: result.items,
       total: result.total,

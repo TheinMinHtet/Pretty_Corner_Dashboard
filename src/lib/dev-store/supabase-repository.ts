@@ -812,6 +812,7 @@ export class SupabaseStoreRepository implements StoreRepository {
     page?: number;
     limit?: number;
     q?: string;
+    status?: "all" | "active" | "inactive";
   }): Promise<PaginatedResult<Category & { productCount: number }>> {
     try {
       const sb = getSupabaseClient();
@@ -820,6 +821,11 @@ export class SupabaseStoreRepository implements StoreRepository {
       const offset = (page - 1) * limit;
 
       let query = sb.from("categories").select("*", { count: "exact" });
+      if (params.status === "active") {
+        query = query.eq("is_active", true);
+      } else if (params.status === "inactive") {
+        query = query.eq("is_active", false);
+      }
       if (params.q?.trim()) {
         const q = params.q.trim();
         query = query.or(`name.ilike.%${q}%,slug.ilike.%${q}%`);

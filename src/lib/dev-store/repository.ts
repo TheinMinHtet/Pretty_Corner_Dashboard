@@ -122,6 +122,7 @@ export interface StoreRepository {
     page?: number;
     limit?: number;
     q?: string;
+    status?: "all" | "active" | "inactive";
   }): Promise<PaginatedResult<Category & { productCount: number }>>;
   createCategory(
     input: Omit<Category, "id" | "createdAt">
@@ -595,9 +596,16 @@ export class JsonFileStoreRepository implements StoreRepository {
     page?: number;
     limit?: number;
     q?: string;
+    status?: "all" | "active" | "inactive";
   }): Promise<PaginatedResult<Category & { productCount: number }>> {
     const data = await this.ensureInitialized();
     let list = [...data.categories];
+
+    if (params.status === "active") {
+      list = list.filter((c) => c.active !== false);
+    } else if (params.status === "inactive") {
+      list = list.filter((c) => c.active === false);
+    }
 
     if (params.q?.trim()) {
       const q = params.q.trim().toLowerCase();
