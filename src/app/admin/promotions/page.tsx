@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import NextImage from "next/image";
 import {
   Plus,
@@ -26,6 +26,7 @@ import { useAdminStore } from "@/context/admin-store";
 import { useLanguage } from "@/context/language-context";
 import { PromotionsPageSkeleton } from "@/components/skeletons/promotions-skeletons";
 import { Promotion, PromotionTargetType, RedemptionMethod } from "@/types/admin";
+import { getPromotionScopeStockSummary } from "@/modules/catalog/catalog-sync";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,6 +85,7 @@ export default function PromotionsPage() {
   const {
     promotions,
     products,
+    categories,
     addPromotion,
     updatePromotion,
     deletePromotion,
@@ -286,6 +288,24 @@ export default function PromotionsPage() {
       setSaving(false);
     }
   };
+
+  const categoryOptions = useMemo(() => {
+    if (categories.length === 0) return CATEGORY_OPTIONS;
+    return categories
+      .filter((c) => c.active !== false)
+      .map((c) => ({ value: c.slug || c.id, label: c.name }));
+  }, [categories]);
+
+  const scopeStockSummary = useMemo(
+    () =>
+      getPromotionScopeStockSummary(
+        targetType,
+        targetSlug,
+        products,
+        categories
+      ),
+    [targetType, targetSlug, products, categories]
+  );
 
   const currentPreviewDestination = deriveDestination({
     targetType,
@@ -720,7 +740,7 @@ export default function PromotionsPage() {
                     className="w-full h-10 px-3 rounded-xl border border-[#F0E1E6] bg-white text-xs font-medium text-[#38262E] focus:outline-none focus:border-[#B73D67]"
                   >
                     <option value="">Select category...</option>
-                    {CATEGORY_OPTIONS.map((c) => (
+                    {categoryOptions.map((c) => (
                       <option key={c.value} value={c.value}>
                         {c.label} ({c.value})
                       </option>
@@ -883,16 +903,51 @@ export default function PromotionsPage() {
                 <Switch checked={active} onCheckedChange={setActive} />
               </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <div>
-                  <span className="text-xs font-bold text-[#33272C] block">
-                    Depleted / Out of Stock State
-                  </span>
-                  <span className="text-[11px] text-[#806B73]">
-                    Immediately pulls promotion from hero slider and blocks checkout redemptions.
-                  </span>
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-[#33272C] block">
+                        Depleted / Out of Stock State
+                      </span>
+                      {scopeStockSummary.totalCount > 0 && (
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                            scopeStockSummary.inStockCount > 0
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-rose-50 text-rose-700 border-rose-200"
+                          }`}
+                        >
+                          {scopeStockSummary.inStockCount} of {scopeStockSummary.totalCount} targeted{" "}
+                          {scopeStockSummary.totalCount === 1 ? "product" : "products"} in stock
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-[#806B73]">
+                      Manual campaign-wide override: pulls promotion from hero slider and blocks all checkout redemptions.
+                    </span>
+                  </div>
+                  <Switch checked={isOutOfStock} onCheckedChange={setIsOutOfStock} />
                 </div>
-                <Switch checked={isOutOfStock} onCheckedChange={setIsOutOfStock} />
+
+                {isOutOfStock && scopeStockSummary.inStockCount > 0 && (
+                  <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>{scopeStockSummary.inStockCount}</strong> targeted{" "}
+                        {scopeStockSummary.inStockCount === 1 ? "product still has" : "products still have"} stock. Leaving this ON overrides live stock and marks the entire promotion Depleted.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsOutOfStock(false)}
+                      className="shrink-0 font-bold text-amber-800 underline hover:text-amber-950 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

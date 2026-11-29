@@ -22,7 +22,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useAdminStore } from "@/context/admin-store";
+import { getStoredSession, useAdminStore } from "@/context/admin-store";
 import { useLanguage } from "@/context/language-context";
 import { Order } from "@/types/admin";
 import {
@@ -110,6 +110,7 @@ export default function OrdersPage() {
   const [sortOption, setSortOption] = useState<OrderSortOption>("newest");
   const [page, setPage] = useState(1);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [updatingOrderIds, setUpdatingOrderIds] = useState<Set<string>>(() => new Set());
   const [manifestModalOpen, setManifestModalOpen] = useState(false);
   const pageSize = 10;
 
@@ -163,16 +164,9 @@ export default function OrdersPage() {
       if (highValueOnly) sp.set("highValueOnly", "true");
 
       const headers: Record<string, string> = {};
-      if (session?.token) {
-        headers["Authorization"] = `Bearer ${session.token}`;
-      } else if (typeof window !== "undefined") {
-        try {
-          const raw = localStorage.getItem("pc_admin_session");
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed?.token) headers["Authorization"] = `Bearer ${parsed.token}`;
-          }
-        } catch {}
+      const token = session?.token ?? getStoredSession()?.token;
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
       }
 
       const res = await fetch(`/api/orders?${sp.toString()}`, { headers });
@@ -204,6 +198,7 @@ export default function OrdersPage() {
     dateFilter,
     deliveryMethodFilter,
     highValueOnly,
+    session,
   ]);
 
   useEffect(() => {
@@ -303,13 +298,17 @@ export default function OrdersPage() {
     );
 
     const label = UNIFIED_STATUS_CONFIG[targetStatus].label;
-    toast.success(`Updated ${idsToUpdate.length} orders to ${label}`);
 
     // 2. Persist to store & database
     try {
-      await Promise.all(
+      const results = await Promise.all(
         idsToUpdate.map((id) => updateUnifiedStatus(id, targetStatus))
       );
+      if (results.every(Boolean)) {
+        toast.success(`Updated ${idsToUpdate.length} orders to ${label}`);
+      } else {
+        void fetchOrders();
+      }
     } catch (err) {
       console.error("Batch status update error:", err);
       toast.error("Failed to save some status updates");
@@ -322,6 +321,9 @@ export default function OrdersPage() {
     newKey: UnifiedStatusKey,
     reference: string
   ) => {
+    if (updatingOrderIds.has(orderId)) return;
+    setUpdatingOrderIds((prev) => new Set(prev).add(orderId));
+
     // 1. Instant optimistic update to local ordersList
     const { orderStatus: nextOrderStatus, paymentStatus: nextPaymentStatus } =
       resolveStatusesFromUnifiedKey(newKey);
@@ -340,15 +342,25 @@ export default function OrdersPage() {
     );
 
     const label = UNIFIED_STATUS_CONFIG[newKey].label;
-    toast.success(`Order ${reference} updated to ${label}`);
 
     // 2. Persist to store & database
     try {
-      await updateUnifiedStatus(orderId, newKey);
+      const ok = await updateUnifiedStatus(orderId, newKey);
+      if (ok) {
+        toast.success(`Order ${reference} updated to ${label}`);
+      } else {
+        void fetchOrders();
+      }
     } catch (err) {
       console.error("Single status update error:", err);
       toast.error("Failed to save status change");
       void fetchOrders();
+    } finally {
+      setUpdatingOrderIds((prev) => {
+        const next = new Set(prev);
+        next.delete(orderId);
+        return next;
+      });
     }
   };
 
@@ -743,6 +755,7 @@ export default function OrdersPage() {
                             orderStatus={order.orderStatus}
                             paymentStatus={order.paymentStatus}
                             paymentMethod={order.paymentMethod}
+                            disabled={updatingOrderIds.has(order.id)}
                             onStatusChange={(newKey) =>
                               handleSingleStatusChange(
                                 order.id,

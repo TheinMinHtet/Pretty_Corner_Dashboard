@@ -42,7 +42,6 @@ export default function OrderDetailsPage() {
   const params = useParams<{ id: string }>();
   const {
     orders,
-    updateOrderStatus,
     updatePaymentStatus,
     updateUnifiedStatus,
     updatePaymentReference,
@@ -55,6 +54,7 @@ export default function OrderDetailsPage() {
   const [isEditingTrx, setIsEditingTrx] = useState(false);
   const [trxInput, setTrxInput] = useState(order?.transactionReference ?? "");
   const [copiedTrx, setCopiedTrx] = useState(false);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
   if (!order) {
     if (!hydrated) {
@@ -87,22 +87,38 @@ export default function OrderDetailsPage() {
       ? order.discountAmount
       : Math.max(0, (displaySubtotal + displayDeliveryFee) - order.total);
 
-  const handleMarkPaidInTransit = () => {
-    updateOrderStatus(order.id, "Shipped");
-    updatePaymentStatus(order.id, "Paid");
-    toast.success(`Order ${order.reference} marked as Paid! 🚚`);
+  const handleMarkPaidInTransit = async () => {
+    if (isUpdatingStatus) return;
+    setIsUpdatingStatus(true);
+    try {
+      const ok = await updateUnifiedStatus(order.id, "paid");
+      if (ok) {
+        toast.success(`Order ${order.reference} marked as Paid! 🚚`);
+      }
+    } finally {
+      setIsUpdatingStatus(false);
+    }
   };
 
-  const handleCancelOrder = () => {
+  const handleCancelOrder = async () => {
+    if (isUpdatingStatus) return;
     const confirmed = window.confirm(
       "Cancelling this order will automatically restore all item quantities back to active inventory and log an audit adjustment. Proceed?"
     );
     if (!confirmed) return;
-    updateUnifiedStatus(order.id, "cancelled", "Cancelled by admin");
-    toast.error(`Order ${order.reference} cancelled and stock restored`);
+    setIsUpdatingStatus(true);
+    try {
+      const ok = await updateUnifiedStatus(order.id, "cancelled", "Cancelled by admin");
+      if (ok) {
+        toast.error(`Order ${order.reference} cancelled and stock restored`);
+      }
+    } finally {
+      setIsUpdatingStatus(false);
+    }
   };
 
-  const handleToggleFailedPayment = () => {
+  const handleToggleFailedPayment = async () => {
+    if (isUpdatingStatus) return;
     if (order.paymentStatus !== "Failed") {
       const defaultReason =
         order.paymentMethod === "Cash on Delivery"
@@ -113,17 +129,31 @@ export default function OrderDetailsPage() {
         defaultReason
       );
       if (reason === null) return;
-      updatePaymentStatus(order.id, "Failed");
-      toast.error(`Order ${order.reference} payment marked as Failed`);
+      setIsUpdatingStatus(true);
+      try {
+        const ok = await updatePaymentStatus(order.id, "Failed");
+        if (ok) {
+          toast.error(`Order ${order.reference} payment marked as Failed`);
+        }
+      } finally {
+        setIsUpdatingStatus(false);
+      }
     } else {
       const restoredStatus: PaymentStatus =
         order.paymentMethod !== "Cash on Delivery"
           ? "Paid"
           : "Pending";
-      updatePaymentStatus(order.id, restoredStatus);
-      toast.success(
-        `Payment reactivated and restored to ${restoredStatus}`
-      );
+      setIsUpdatingStatus(true);
+      try {
+        const ok = await updatePaymentStatus(order.id, restoredStatus);
+        if (ok) {
+          toast.success(
+            `Payment reactivated and restored to ${restoredStatus}`
+          );
+        }
+      } finally {
+        setIsUpdatingStatus(false);
+      }
     }
   };
 
@@ -369,10 +399,19 @@ export default function OrderDetailsPage() {
                   orderStatus={order.orderStatus}
                   paymentStatus={order.paymentStatus}
                   paymentMethod={order.paymentMethod}
-                  onStatusChange={(newKey) => {
-                    updateUnifiedStatus(order.id, newKey);
-                    const label = UNIFIED_STATUS_CONFIG[newKey].label;
-                    toast.success(`Order ${order.reference} status updated to ${label}`);
+                  disabled={isUpdatingStatus}
+                  onStatusChange={async (newKey) => {
+                    if (isUpdatingStatus) return;
+                    setIsUpdatingStatus(true);
+                    try {
+                      const ok = await updateUnifiedStatus(order.id, newKey);
+                      if (ok) {
+                        const label = UNIFIED_STATUS_CONFIG[newKey].label;
+                        toast.success(`Order ${order.reference} status updated to ${label}`);
+                      }
+                    } finally {
+                      setIsUpdatingStatus(false);
+                    }
                   }}
                 />
               </div>

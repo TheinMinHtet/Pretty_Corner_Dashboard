@@ -72,7 +72,7 @@ function clearClientReadNotificationIds(): void {
   }
 }
 
-function getStoredSession(): AdminSession | null {
+export function getStoredSession(): AdminSession | null {
   if (typeof window === "undefined") return null;
   try {
     const sessionRaw = window.sessionStorage.getItem(AUTH_STORAGE_KEY);
@@ -169,13 +169,20 @@ interface AdminContextValue extends PersistedState {
   logout: () => Promise<void>;
 
   // Orders
-  updateOrderStatus: (orderId: string, status: OrderStatus, note?: string) => void;
-  updatePaymentStatus: (orderId: string, status: PaymentStatus) => void;
+  updateOrderStatus: (
+    orderId: string,
+    status: OrderStatus,
+    note?: string
+  ) => Promise<boolean>;
+  updatePaymentStatus: (
+    orderId: string,
+    status: PaymentStatus
+  ) => Promise<boolean>;
   updateUnifiedStatus: (
     orderId: string,
     status: "pending" | "paid" | "failed" | "expired" | "cancelled",
     note?: string
-  ) => Promise<void> | void;
+  ) => Promise<boolean>;
   updatePaymentReference: (orderId: string, reference: string) => void;
 
   // Products
@@ -576,8 +583,45 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     };
   }, [isAuthenticated, logout, session]);
 
+  const commitOrderMutation = useCallback(
+    async (
+      orderId: string,
+      patchBody: Record<string, unknown>,
+      fallbackError: string
+    ): Promise<boolean> => {
+      const result = await persistMutation<{
+        order?: Order;
+        mutation?: { updatedPromotions?: Promotion[] };
+      }>(`/api/orders/${encodeURIComponent(orderId)}`, "PATCH", patchBody);
+
+      if (!result.ok) {
+        toast.error(result.error || fallbackError);
+        return false;
+      }
+
+      if (result.data?.order || result.data?.mutation?.updatedPromotions) {
+        setState((prev) => ({
+          ...prev,
+          orders: result.data?.order
+            ? prev.orders.map((o) =>
+                o.id === orderId ? result.data!.order! : o
+              )
+            : prev.orders,
+          promotions:
+            result.data?.mutation?.updatedPromotions ?? prev.promotions,
+        }));
+      }
+      return true;
+    },
+    [persistMutation]
+  );
+
   const updateOrderStatus = useCallback(
-    (orderId: string, status: OrderStatus, note?: string) => {
+    async (
+      orderId: string,
+      status: OrderStatus,
+      note?: string
+    ): Promise<boolean> => {
       setState((prev) => {
         const target = prev.orders.find((o) => o.id === orderId);
         if (!target || target.orderStatus === status) return prev;
@@ -590,6 +634,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             actorName: prev.settings.adminProfile.name,
             lowStockAlertEnabled: prev.settings.notifications.lowStockAlert,
             promotions: prev.promotions,
+            categories: prev.categories,
           }
         );
 
@@ -613,16 +658,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      void persistMutation(`/api/orders/${encodeURIComponent(orderId)}`, "PATCH", {
-        orderStatus: status,
-        note,
-      });
+      return commitOrderMutation(
+        orderId,
+        { orderStatus: status, note },
+        "Failed to update order status"
+      );
     },
-    [persistMutation]
+    [commitOrderMutation]
   );
 
   const updatePaymentStatus = useCallback(
-    (orderId: string, status: PaymentStatus) => {
+    async (orderId: string, status: PaymentStatus): Promise<boolean> => {
       setState((prev) => {
         const target = prev.orders.find((o) => o.id === orderId);
         if (!target || target.paymentStatus === status) return prev;
@@ -634,6 +680,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           {
             actorName: prev.settings.adminProfile.name,
             lowStockAlertEnabled: prev.settings.notifications.lowStockAlert,
+            promotions: prev.promotions,
+            categories: prev.categories,
           }
         );
 
@@ -642,25 +690,28 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           orders: prev.orders.map((o) =>
             o.id === orderId ? mutation.updatedOrder : o
           ),
+          promotions: mutation.updatedPromotions ?? prev.promotions,
           activity: mutation.newActivity
             ? [mutation.newActivity, ...prev.activity.slice(0, 29)]
             : prev.activity,
         };
       });
 
-      void persistMutation(`/api/orders/${encodeURIComponent(orderId)}`, "PATCH", {
-        paymentStatus: status,
-      });
+      return commitOrderMutation(
+        orderId,
+        { paymentStatus: status },
+        "Failed to update payment status"
+      );
     },
-    [persistMutation]
+    [commitOrderMutation]
   );
 
   const updateUnifiedStatus = useCallback(
-    (
+    async (
       orderId: string,
       unifiedStatus: "pending" | "paid" | "failed" | "expired" | "cancelled",
       note?: string
-    ) => {
+    ): Promise<boolean> => {
       let targetOrderStatus: OrderStatus;
       let targetPaymentStatus: PaymentStatus;
 
@@ -703,6 +754,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             actorName: prev.settings.adminProfile.name,
             lowStockAlertEnabled: prev.settings.notifications.lowStockAlert,
             promotions: prev.promotions,
+            categories: prev.categories,
           }
         );
 
@@ -726,13 +778,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      return persistMutation(`/api/orders/${encodeURIComponent(orderId)}`, "PATCH", {
-        orderStatus: targetOrderStatus,
-        paymentStatus: targetPaymentStatus,
-        note,
-      }).then(() => undefined);
+      return commitOrderMutation(
+        orderId,
+        {
+          orderStatus: targetOrderStatus,
+          paymentStatus: targetPaymentStatus,
+          note,
+        },
+        "Failed to update order status"
+      );
     },
-    [persistMutation]
+    [commitOrderMutation]
   );
 
   const updatePaymentReference = useCallback(
@@ -923,6 +979,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             reason,
             promotions: prev.promotions,
             allProducts: prev.products,
+            categories: prev.categories,
             lowStockAlertEnabled: prev.settings.notifications.lowStockAlert,
           }
         );

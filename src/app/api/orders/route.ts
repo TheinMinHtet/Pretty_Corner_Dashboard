@@ -186,13 +186,17 @@ export async function POST(request: NextRequest) {
     const deliveryFee = Math.max(0, parsed.data.deliveryFee || 0);
 
     // 3. Server-Authoritative Promotion & Discount Calculation
-    const promotions = await repo.listPromotions().catch(() => []);
+    const [promotions, categories] = await Promise.all([
+      repo.listPromotions().catch(() => []),
+      repo.listCategories().catch(() => []),
+    ]);
     const promoEval = evaluateOrderPromotion(
       parsed.data.promoCode,
       promotions,
       verifiedItems,
       authoritativeSubtotal,
-      catalogProducts
+      catalogProducts,
+      categories
     );
 
     if (parsed.data.promoCode && !promoEval.valid) {
