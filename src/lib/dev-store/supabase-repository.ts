@@ -1179,8 +1179,9 @@ export class SupabaseStoreRepository implements StoreRepository {
   }
 
   async createProduct(
-    input: Omit<Product, "id" | "createdAt" | "updatedAt" | "soldCount"> & {
+    input: Omit<Product, "id" | "sku" | "createdAt" | "updatedAt" | "soldCount"> & {
       id?: string;
+      sku?: string;
       soldCount?: number;
     }
   ): Promise<Product> {

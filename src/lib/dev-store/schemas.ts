@@ -55,6 +55,7 @@ export const CreateProductSchema = ProductSchema.omit({
   updatedAt: true,
 }).extend({
   id: z.string().min(1).optional(),
+  sku: z.string().optional(),
   soldCount: z.number().int().min(0).optional(),
 });
 

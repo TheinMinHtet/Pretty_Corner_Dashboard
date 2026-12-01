@@ -83,7 +83,6 @@ export function ProductForm({ initialProduct, mode }: ProductFormProps) {
     }
   }, [activeCategories, categoryId, initialProduct?.categoryId]);
   const [brand, setBrand] = useState(initialProduct?.brand ?? "Pretty Corner");
-  const [sku, setSku] = useState(initialProduct?.sku ?? "");
   const [price, setPrice] = useState(
     initialProduct
       ? String(initialProduct.salePrice ?? initialProduct.regularPrice)
@@ -113,7 +112,7 @@ export function ProductForm({ initialProduct, mode }: ProductFormProps) {
 
   const isDirty = React.useMemo(() => {
     if (mode === "create") {
-      return Boolean(name || description || sku || price || images.length > 0);
+      return Boolean(name || description || price || images.length > 0);
     }
     return (
       name !== (initialProduct?.name ?? "") ||
@@ -122,7 +121,7 @@ export function ProductForm({ initialProduct, mode }: ProductFormProps) {
       stock !== String(initialProduct?.stock ?? "") ||
       images.length !== (initialProduct?.images?.length ?? 0)
     );
-  }, [mode, name, description, sku, price, images, stock, initialProduct]);
+  }, [mode, name, description, price, images, stock, initialProduct]);
 
   React.useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -217,7 +216,7 @@ export function ProductForm({ initialProduct, mode }: ProductFormProps) {
       description,
       categoryId,
       brand,
-      sku,
+      sku: initialProduct?.sku,
       regularPrice: price,
       images: images.length > 0 ? images : [DEFAULT_PLACEHOLDER_IMG],
       stock,
@@ -503,19 +502,6 @@ export function ProductForm({ initialProduct, mode }: ProductFormProps) {
               <CardTitle>{t.inventorySkuTitle}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="sku">{t.skuLabel}</Label>
-                <Input
-                  id="sku"
-                  value={sku}
-                  onChange={(e) => setSku(e.target.value)}
-                  placeholder="PC-CL-104"
-                />
-                {errors.sku && (
-                  <p className="text-xs text-rose-600">{errors.sku}</p>
-                )}
-              </div>
-
               <div className="space-y-1.5">
                 <Label htmlFor="stock">{t.stockQuantityLabel}</Label>
                 <Input

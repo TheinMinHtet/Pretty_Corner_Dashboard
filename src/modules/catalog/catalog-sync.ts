@@ -14,8 +14,24 @@ export interface NormalizedProductDraft {
 }
 
 /**
+ * Generates a canonical SKU from a product name when none is manually provided.
+ */
+export function generateAutoSku(name: string): string {
+  const normalizedName = name
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 8);
+  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return normalizedName
+    ? `PC-${normalizedName}-${suffix}`
+    : `PC-${Date.now().toString(36).toUpperCase()}-${suffix}`;
+}
+
+/**
  * Deep Domain Invariant Validator and Normalizer:
- * Validates product payloads, enforces canonical SKU formats,
+ * Validates product payloads, enforces canonical SKU formats (auto-generating one if omitted),
  * and ensures sale price is strictly less than regular price.
  */
 export function normalizeProductSpecification(
@@ -38,10 +54,7 @@ export function normalizeProductSpecification(
     errors.name = "Product name is required";
   }
 
-  const rawSku = (raw.sku || "").trim().toUpperCase();
-  if (!rawSku) {
-    errors.sku = "SKU is required";
-  }
+  const rawSku = (raw.sku || "").trim().toUpperCase() || generateAutoSku(name);
 
   const reg = Number(raw.regularPrice);
   if (!raw.regularPrice || Number.isNaN(reg) || reg <= 0) {

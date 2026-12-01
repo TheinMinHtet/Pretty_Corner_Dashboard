@@ -19,6 +19,7 @@ import { generateId } from "@/lib/utils";
 import {
   applyStockAdjustment,
   executeStockAdjustment,
+  generateAutoSku,
 } from "@/modules/catalog/catalog-sync";
 import {
   executeOrderUpdate,
@@ -106,8 +107,9 @@ export interface StoreRepository {
   }): Promise<PaginatedResult<Product> & { stats: InventoryStats }>;
   getProduct(idOrSlug: string): Promise<Product | null>;
   createProduct(
-    input: Omit<Product, "id" | "createdAt" | "updatedAt" | "soldCount"> & {
+    input: Omit<Product, "id" | "sku" | "createdAt" | "updatedAt" | "soldCount"> & {
       id?: string;
+      sku?: string;
       soldCount?: number;
     }
   ): Promise<Product>;
@@ -490,8 +492,9 @@ export class JsonFileStoreRepository implements StoreRepository {
   }
 
   async createProduct(
-    input: Omit<Product, "id" | "createdAt" | "updatedAt" | "soldCount"> & {
+    input: Omit<Product, "id" | "sku" | "createdAt" | "updatedAt" | "soldCount"> & {
       id?: string;
+      sku?: string;
       soldCount?: number;
     }
   ): Promise<Product> {
@@ -508,6 +511,7 @@ export class JsonFileStoreRepository implements StoreRepository {
         ...input,
         id: uniqueId,
         slug: input.slug || uniqueId,
+        sku: input.sku?.trim().toUpperCase() || generateAutoSku(input.name),
         stock: input.stock ?? 0,
         soldCount: input.soldCount ?? 0,
         createdAt: now,

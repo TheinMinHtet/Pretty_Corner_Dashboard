@@ -464,6 +464,18 @@ test("normalizeProductSpecification canonicalizes SKUs and validates price hiera
   assert.equal(validResult.product.stock, 40);
 });
 
+test("normalizeProductSpecification auto-generates canonical SKU when omitted", () => {
+  const autoSkuResult = normalizeProductSpecification({
+    name: "Velvet Rose Tint",
+    regularPrice: 18000,
+    stock: 15,
+  });
+
+  assert.equal(autoSkuResult.isValid, true);
+  assert.ok(autoSkuResult.product.sku.startsWith("PC-"), "Auto-generated SKU should start with PC-");
+  assert.equal(autoSkuResult.product.sku, autoSkuResult.product.sku.toUpperCase());
+});
+
 // ==========================================
 // TEST SUITE 5: SESSION LIFECYCLE & INACTIVITY
 // ==========================================
